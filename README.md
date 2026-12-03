@@ -105,7 +105,7 @@ settings; active streams do not switch codecs when a cable changes.
 ## Build
 
 ```sh
-git clone --recurse-submodules https://github.com/luker313/Vibedeck.git
+git clone --recurse-submodules https://github.com/LLJY/Vibedeck.git
 cd Vibedeck
 pnpm install --frozen-lockfile
 pnpm run test

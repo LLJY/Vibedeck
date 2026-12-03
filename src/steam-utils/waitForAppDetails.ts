@@ -1,5 +1,5 @@
 import { AppDetails } from "@decky/ui/dist/globals/steam-client/App";
-import { Unregisterable } from "@decky/ui";
+import type { Unregisterable } from "@decky/ui/dist/globals/steam-client/shared";
 import { logger } from "../lib/logger";
 
 export type DetailsPredicate = (details: AppDetails | null) => (boolean | Promise<boolean>);

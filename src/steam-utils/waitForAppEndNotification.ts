@@ -1,4 +1,4 @@
-import { Unregisterable } from "@decky/ui";
+import type { Unregisterable } from "@decky/ui/dist/globals/steam-client/shared";
 import { logger } from "../lib/logger";
 
 /**

@@ -21,6 +21,8 @@ including the 3 Gbps boundary and blank inheritance. Backend coverage verifies
 that these rates survive settings validation and profile resolution into CLI
 arguments without clamping, while Wi-Fi retains its independent bitrate.
 The frontend is also type-checked, linted and bundled.
+The suspend regression checks a non-exported SleepManager in module scope,
+including waiting for stream cleanup before sleep and rearming after resume.
 The profile UI suite compares 288 previews with the existing Python runner,
 covering each network, linked/fallback screens and inherited/explicit off values.
 It exercises opening, editing, cancelling and saving the real screen editor,

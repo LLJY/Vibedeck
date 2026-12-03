@@ -1,4 +1,4 @@
-import { findModuleExport } from "@decky/ui";
+import { findVar } from "@decky/ui";
 import { getSuspendResumeStore } from "./getSuspendResumeStore";
 import { logger } from "../lib/logger";
 
@@ -17,8 +17,13 @@ const NullCallback = () => { };
  * Invokes appropriate callback when user suspends or unsuspends the deck.
  */
 export function registerForSuspendNotifications(onSuspend: () => Promise<void>, onResume: () => Promise<void>): () => void {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-member-access
-  const sleepManager: SleepManager | undefined = findModuleExport((mod: any) => mod?.RegisterForNotifyResumeFromSuspend && mod?.RegisterForNotifyRequestSuspend);
+  // SteamRT3 keeps SleepManager in module scope without exporting it.
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+  const sleepManager: SleepManager | undefined = findVar((mod: unknown) =>
+    typeof mod === "object" && mod !== null &&
+    "RegisterForNotifyResumeFromSuspend" in mod && typeof mod.RegisterForNotifyResumeFromSuspend === "function" &&
+    "RegisterForNotifyRequestSuspend" in mod && typeof mod.RegisterForNotifyRequestSuspend === "function"
+  );
   if (!sleepManager) {
     logger.toast("Failed to find SleepManager!", { output: "error" });
     return NullCallback;
