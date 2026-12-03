@@ -3,6 +3,7 @@ import contextlib
 from typing import Optional, TypedDict, cast
 from .logger import logger
 from . import constants
+from .hdrcompat import APP_ID, flatpak_hdr_options
 
 
 class ResolutionSize(TypedDict):
@@ -76,7 +77,7 @@ def missing_client_features(help_text: str, options: CommandLineOptions) -> list
 
 class MoonlightProxy(contextlib.AbstractAsyncContextManager):
 
-    flatpak_moonlight = "com.moonlight_stream.Moonlight"
+    flatpak_moonlight = APP_ID
     # Nonary's bundle uses master; Flathub's stock build uses stable.
     flatpak_branch = "master"
 
@@ -253,10 +254,10 @@ class MoonlightProxy(contextlib.AbstractAsyncContextManager):
     def __get_exec_with_args(self):
         if self.exec_path is None:
             exec = self.__get_flatpak_exec()
-            args = ["run", f"--branch={self.flatpak_branch}", self.flatpak_moonlight]
-
             if exec is None:
                 raise Exception("Moonlight is not installed!")
+            args = ["run", f"--branch={self.flatpak_branch}",
+                    *flatpak_hdr_options(), self.flatpak_moonlight]
         else:
             exec = self.exec_path
             args = []
