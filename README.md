@@ -11,6 +11,8 @@ connection.
 - Display-linked profiles for resolution, FPS, HDR, bitrate, codec, chroma,
   VRR pacing, VRR smoothing, microstutter absorption, V-sync and frame pacing.
 - Ethernet/Wi-Fi overrides for the host and for each screen.
+- Pause automatic Wi-Fi background scanning during streams and restore its
+  previous runtime setting when they end, including crashes and cancellation.
 - Force Moonlight's performance stats overlay on or off, independently of
   other streaming overrides.
 - Clear Defaults / Wi-Fi / Ethernet editing tabs, inherited values with their
@@ -21,8 +23,10 @@ connection.
 - Compatibility checks for requested PyroWave/VRR options, and separate
   settings with a one-time import of existing MoonDeck pairing and profiles.
 
-**0.1.4 is a hardware-testing prerelease.** The automated checks and frontend
-build are covered; end-to-end streaming must be checked on your Deck/TV setup.
+**0.1.8 targets the SteamRT3 client and Decky 4.** It retains sleep/resume
+notifications using Decky's scope-aware module lookup. Use a SteamRT3-compatible
+Decky build (4.0.0-pre1 or newer); older Decky builds lack the required API.
+End-to-end streaming must still be checked on your Deck/TV setup.
 See [scope](docs/SCOPE.md) and [verification](docs/TESTING.md).
 
 ## Install
@@ -42,11 +46,68 @@ See [scope](docs/SCOPE.md) and [verification](docs/TESTING.md).
 5. Restart Steam. Open **Vibedeck → Moonlight Settings**. For an AppImage,
    enable the custom executable option and browse to Nonary's VRR AppImage.
    Otherwise Vibedeck explicitly launches the Flatpak's `master` branch.
+6. Install the Wi-Fi background-scan helper once from a terminal on the Deck:
+
+   ```sh
+   sudo python3 ~/homebrew/plugins/vibedeck/install-wifi-scan.py --user "$USER"
+   ```
+
+   The helper is installed as root-owned systemd services; Vibedeck and
+   Moonlight still run as your normal user. Run the installer again after a
+   helper update. Streaming fails with setup instructions if it is unavailable.
+
+### Wi-Fi background scanning
+
+Before launching a stream, the helper temporarily clears the connected
+network's `wpa_supplicant` background-scan setting. It does not reconnect Wi-Fi,
+change saved profiles, or change Wi-Fi power saving. The previous value is
+restored after the last owned stream ends, including failed starts, cancellation,
+suspend, runner crashes and plugin unload. systemd also restores it if the
+helper crashes. If the network changes mid-stream, the owned stream stops rather
+than continuing without scan protection.
+
+This pauses automatic background scans, not explicit scans requested by other
+apps or firmware. Roaming discovery is reduced during streaming; scans needed
+for connection recovery are not globally blocked. This is not proof that scans
+caused a particular lag spike: check Moonlight's network and frame-pacing stats.
 
 Existing settings are imported from `~/.config/moondeck/settings.json` into
 `~/.config/vibedeck/settings.json` on first use. The original file is left
 untouched and the Buddy client ID is preserved. Imported Steam shortcuts are
 rebound to this plugin's runner on first launch.
+
+### Flatpak HDR on Bazzite
+
+If Moonlight requests HDR but logs **No suitable HDR-capable Vulkan devices
+found**, its Gamescope WSI layer may not be loading. Some Flatpak manifests
+assume `/usr/lib`, while Fedora/Bazzite provides the library in `/usr/lib64`;
+the host layer can also require newer C++ symbols than the app runtime supplies.
+
+Run this as your normal Deck user, **without sudo**:
+
+```sh
+python3 ~/homebrew/plugins/vibedeck/repair-flatpak-hdr.py
+```
+
+The command checks library compatibility inside Moonlight's actual runtime,
+then writes a reversible, app-specific Vulkan manifest. Vibedeck's built-in
+Flatpak launcher supplies the matching C++ runtime only to that app, preserving
+other preloads. It does not replace glibc, system packages or Flatpak deployment
+files, and does not change pairing or streaming settings. Custom executables
+are untouched. Re-run the repair after updating Moonlight or Gamescope.
+
+This takes effect on a new Moonlight launch, not in an already-running renderer.
+HDR, SDR and inherited choices are preserved; the repair does not force
+HDR or fake Steam's HDR status. Steam's HDR brightness range requires actual HDR
+presentation, not just 10-bit decoding or the `--hdr` option. A layer-load check
+alone is not proof of the displayed picture's HDR signal.
+
+To remove only Vibedeck's repair:
+
+```sh
+python3 ~/homebrew/plugins/vibedeck/repair-flatpak-hdr.py --remove
+```
+
 
 ## Set profiles once
 
@@ -121,6 +182,11 @@ The fork retains upstream's vendored Python dependencies for the Decky runtime.
 
 ## Troubleshooting
 
+- Version 0.1.7 fixes hearing the stream while the display stays on MoonDeck's
+  **Running** screen. Streaming windows retain their Steam game association
+  when launched through the Wi-Fi scan helper.
+- If Vibedeck reports "Failed to find SleepManager!" on the SteamRT3 client,
+  update to 0.1.5 and a SteamRT3-compatible Decky build, then reload the plugin.
 - To check an active stream, set **Moonlight Settings → Performance stats
   overlay → Force on**, then start or reconnect the stream. This works even
   with **Pass audio, resolution and other options** switched off. Choose
@@ -131,6 +197,10 @@ The fork retains upstream's vendored Python dependencies for the Decky runtime.
 - Runner decisions and resolved profile: `/tmp/vibedeck-runner.log`.
 - Moonlight output: `/tmp/vibedeck-runner-moonlight.log`.
 - Backend/frontend: `/tmp/vibedeck-backend.log`, `/tmp/vibedeck-frontend.log`.
+- Wi-Fi helper diagnostics: `journalctl -u vibedeck-wifi-scan.service`.
+  Re-run the helper installer if streaming reports a missing helper. If restoring
+  a runtime setting fails, the helper retains its recovery record and refuses
+  new streams until recovery succeeds; inspect the service journal.
 - A stock/older client may lack requested options. Select an up-to-date Nonary
   VRR build; the runner log identifies missing capabilities.
 - Unknown routes inherit display settings. Use the manual network selector if

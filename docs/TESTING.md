@@ -34,6 +34,49 @@ produces a ZIP plus SHA-256 checksum. Build the plugin with its vendored Python
 dependencies for Decky's Python runtime; a desktop machine's Python can still
 run the stdlib-only tests.
 
+## Flatpak HDR layer repair
+
+```sh
+PYTHONPATH=defaults/python python3 -m unittest discover -s tests -p 'test_hdr*.py' -v
+PYTHONPATH=defaults/python python3 -m unittest discover -s tests -p 'test_profiles.py' -v
+```
+
+The user-scoped repair must retain the vendor manifest's activation rules,
+leave vendor files and settings unchanged, reject foreign overrides, and make
+no write if the app-runtime ABI preflight fails. Repeating and removing the
+repair must affect only Vibedeck's owned manifest. Existing preloads must remain
+available, custom executables must be untouched, and HDR/SDR/inherited CLI
+choices must not be rewritten.
+
+On hardware, first verify implicit WSI loading in the actual app runtime.
+An unmapped surface can check advertised HDR10 formats without presenting a
+frame or changing focus. Only a real HDR stream can verify the final picture
+and Steam's native `is_app_hdr_enabled` state; an SDR stream must not acquire a
+fabricated HDR indicator. Do not interrupt an active session to run these checks.
+
+## Wi-Fi background-scan guard
+
+After installing the helper, run the focused regressions with:
+
+```sh
+PYTHONPATH=defaults/python python3 -m unittest discover -s tests -p 'test_wifiscan*.py' -v
+PYTHONPATH=defaults/python python3 -m unittest discover -s tests -p 'test_profiles.py' -v
+```
+
+On the Deck, compare the connected supplicant network's runtime `bgscan` before,
+during and after streaming. It must be empty during the stream and match the
+original value afterward. Repeat for a normal stop, failed start, disconnected
+client with an error dialog, cancellation/suspend, runner `SIGKILL`, plugin
+unload, and helper-service `SIGKILL`. Check overlapping owned sessions: ending
+one must not restore scans while another is active. An already-disabled value
+must remain disabled. Saved Wi-Fi profiles and Wi-Fi power saving must not change.
+
+Use `journalctl -u vibedeck-wifi-scan.service` for helper errors. A harmless
+supervised subprocess can verify lifetime and restoration, but is not proof of
+actual Moonlight connection behavior or that scanning caused earlier stutters.
+Explicit/manual and firmware scan requests are outside this guard's scope.
+
+
 ## Hardware acceptance checklist (pending)
 
 Use Nonary's VRR Moonlight paired with Vibepollo, and the normal host Buddy.

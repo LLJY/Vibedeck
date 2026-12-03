@@ -233,16 +233,56 @@ class SettingsAndClientTests(unittest.IsolatedAsyncioTestCase):
         for executable in (None, "/tmp/Nonary Moonlight.AppImage"):
             with self.subTest(executable=executable):
                 process = Mock(pid=1234)
-                with patch("lib.utils.create_subprocess_exec", AsyncMock(return_value=process)) as launch, \
-                     patch("lib.utils.ProcessReaper"), \
-                     patch.object(MoonlightProxy, "_MoonlightProxy__get_flatpak_exec", return_value="/usr/bin/flatpak"):
+                with (
+                    patch("lib.moonlightproxy.start_stream", AsyncMock(return_value=process)) as launch,
+                    patch.object(MoonlightProxy, "_MoonlightProxy__get_flatpak_exec", return_value="/usr/bin/flatpak"),
+                    patch("lib.moonlightproxy.flatpak_hdr_options", return_value=[]),
+                ):
                     proxy = MoonlightProxy(executable)
-                    await proxy.start("Vibepollo", "MoonDeckStream", options)
-                    prefix = (["/usr/bin/flatpak", "run", "--branch=master", MoonlightProxy.flatpak_moonlight]
+                    await proxy.start("Vibepollo", "MoonDeckStream", options, startup_timeout=37)
+                    prefix = (["/usr/bin/flatpak", "run", "--die-with-parent", "--branch=master",
+                               MoonlightProxy.flatpak_moonlight]
                               if executable is None else [executable])
                     self.assertEqual(launch.call_args.args,
                                      tuple(prefix + ["--no-quit-after", "--performance-overlay",
                                                      "stream", "Vibepollo", "MoonDeckStream"]))
+                    self.assertEqual(launch.call_args.kwargs, {"startup_timeout": 37})
+
+    async def test_flatpak_repair_options_precede_app_id_without_changing_hdr_mode(self):
+        repair_options = ["--env=ENABLE_GAMESCOPE_WSI=1",
+                          "--env=LD_PRELOAD=/var/run/host/usr/lib64/libstdc++.so.6:/custom/lib.so"]
+        for hdr, hdr_arg in ((True, "--hdr"), (False, "--no-hdr"), (None, None)):
+            with self.subTest(hdr=hdr):
+                process = Mock(pid=1234)
+                cmd_options = {"resolution": {"size": None, "fps": None,
+                                                "bitrate": None, "hdr": hdr}}
+                expected = ["/usr/bin/flatpak", "run", "--die-with-parent",
+                            "--branch=master", *repair_options,
+                            MoonlightProxy.flatpak_moonlight]
+                if hdr_arg is not None:
+                    expected.append(hdr_arg)
+                expected += ["stream", "Vibepollo", "MoonDeckStream"]
+                with (
+                    patch("lib.moonlightproxy.start_stream", AsyncMock(return_value=process)) as launch,
+                    patch.object(MoonlightProxy, "_MoonlightProxy__get_flatpak_exec", return_value="/usr/bin/flatpak"),
+                    patch("lib.moonlightproxy.flatpak_hdr_options", return_value=repair_options) as repair,
+                ):
+                    proxy = MoonlightProxy(None)
+                    await proxy.start("Vibepollo", "MoonDeckStream", cmd_options)
+                self.assertEqual(launch.call_args.args, tuple(expected))
+                repair.assert_called_once_with()
+
+    async def test_custom_executable_skips_flatpak_hdr_repair_options(self):
+        executable = "/tmp/custom.Moonlight.AppImage"
+        process = Mock(pid=1234)
+        with (
+            patch("lib.moonlightproxy.start_stream", AsyncMock(return_value=process)) as launch,
+            patch("lib.moonlightproxy.flatpak_hdr_options") as repair,
+        ):
+            await MoonlightProxy(executable).start("Vibepollo", "MoonDeckStream")
+        self.assertEqual(launch.call_args.args,
+                         (executable, "stream", "Vibepollo", "MoonDeckStream"))
+        repair.assert_not_called()
 
     async def test_v43_migration_preserves_pairing_and_display_links(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -42,18 +42,16 @@ class MoonlightOnlyRunner:
                     return
 
     @staticmethod
-    async def start_moonlight(proxy: MoonlightProxy, hostname: str, host_app: str, cmd_options: CommandLineOptions):
+    async def start_moonlight(proxy: MoonlightProxy, hostname: str, host_app: str,
+                              cmd_options: CommandLineOptions, startup_timeout: int):
         logger.info("Checking if Moonlight flatpak is installed or custom binary exists")
         if not await proxy.is_moonlight_installed():
             raise RunnerError(Result.MoonlightIsNotInstalled)
 
         await proxy.validate_options(cmd_options)
 
-        logger.info("Terminating all Moonlight instances if any")
-        await proxy.terminate_all_instances()
-
         logger.info("Starting Moonlight")
-        await proxy.start(hostname, host_app, cmd_options)
+        await proxy.start(hostname, host_app, cmd_options, startup_timeout=startup_timeout)
 
     @classmethod
     async def run(cls, settings: MoonlightOnlyRunnerSettings, overlay_stack: OverlayStack):
@@ -81,5 +79,6 @@ class MoonlightOnlyRunner:
             await cls.start_moonlight(proxy=proxy,
                                       hostname=settings["hostname"],
                                       host_app=settings["host_app"],
-                                      cmd_options=settings["cmd_options"])
+                                      cmd_options=settings["cmd_options"],
+                                      startup_timeout=settings["timeouts"]["streamReadiness"])
             await proxy.wait()

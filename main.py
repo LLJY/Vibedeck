@@ -29,6 +29,7 @@ from lib.buddyclient import BuddyClient, AbortHostStateChangeResult
 from lib.utils import wake_on_lan, change_moondeck_runner_ready_state, TimedPooler
 from lib.runnerresult import Result, set_result, get_result
 from lib.moonlightproxy import MoonlightProxy
+from lib.wifiscan import cancel_all, request_cancel_all
 
 set_logger_settings(logger, constants.BACKEND_LOG_FILE, rotate=True, verbose=True)
 
@@ -49,7 +50,10 @@ class Plugin:
 
     @utils.async_scope_log(logger.info)
     async def _unload(self):
-        self.__cleanup_states()
+        try:
+            request_cancel_all()
+        finally:
+            self.__cleanup_states()
 
     async def frontend_log_entry(self, level: str, message: str):
         try:
@@ -253,12 +257,13 @@ class Plugin:
     @utils.async_scope_log(logger.info)
     async def kill_runner(self):
         try:
-            logger.info("Killing MoonDeck runner and moonlight!")
+            logger.info("Stopping the Vibedeck runner and its owned streams")
             utils.ProcessReaper("moondeckrun.py").send_terminate(children=False)
-            await MoonlightProxy.terminate_all_instances()
+            await cancel_all()
 
         except Exception:
             logger.exception("Unhandled exception")
+            raise
 
     @utils.async_scope_log(logger.info)
     async def suspend_runner(self):

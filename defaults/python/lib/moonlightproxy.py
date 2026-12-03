@@ -4,6 +4,7 @@ from typing import Optional, TypedDict, cast
 from .logger import logger
 from . import constants
 from .hdrcompat import APP_ID, flatpak_hdr_options
+from .wifiscan import ManagedProcess, start_stream
 
 
 class ResolutionSize(TypedDict):
@@ -87,7 +88,7 @@ class MoonlightProxy(contextlib.AbstractAsyncContextManager):
         from asyncio.subprocess import Process
 
         self.exec_path = exec_path
-        self.process: Optional[Process] = None
+        self.process: Optional[Process | ManagedProcess] = None
         self.__reaper: Optional[utils.ProcessReaper] = None
 
     async def __aenter__(self):
@@ -124,21 +125,22 @@ class MoonlightProxy(contextlib.AbstractAsyncContextManager):
             return sorted(list(apps))
         return None     
 
-    async def start(self, hostname: str, host_app: str, cmd_options: Optional[CommandLineOptions] = None):
-        # Lazy import to improve CLI performance
-        from . import utils
-        
+    async def start(self, hostname: str, host_app: str,
+                    cmd_options: Optional[CommandLineOptions] = None,
+                    startup_timeout: float = 30.0):
         assert self.process is None, "Another instance of Moonlight has been started already!"
         exec, args = self.__get_exec_with_args()
 
+        if self.exec_path is None:
+            args.insert(1, "--die-with-parent")
         if cmd_options:
             args += stream_arguments(cmd_options)
 
         args += ["stream", hostname, host_app]
 
         logger.info(f"Executing: {exec} {' '.join(args)}")
-        self.process = await utils.create_subprocess_exec(exec, *args)
-        self.__reaper = utils.ProcessReaper(self.process.pid)
+        self.process = await start_stream(exec, *args, startup_timeout=startup_timeout)
+        self.__reaper = None
 
     async def validate_options(self, options: CommandLineOptions):
         import asyncio
@@ -174,19 +176,26 @@ class MoonlightProxy(contextlib.AbstractAsyncContextManager):
         if self.process is None:
             return
 
-        assert self.__reaper is not None
+        process = self.process
         try:
-            logger.info("Trying to gracefully terminate Moonlight...")
-            self.__reaper.send_terminate()
-            try:
-                await asyncio.wait_for(self.process.wait(), timeout=5.0)
-                logger.info("Moonlight terminated gracefully.")
-            except asyncio.TimeoutError:
-                logger.info("Moonlight did not terminate in time - killing it!")
-                self.__reaper.send_kill()
-                await self.process.wait()
-        except ProcessLookupError:
-            pass
+            if isinstance(process, ManagedProcess):
+                logger.info("Requesting managed Moonlight cleanup...")
+                await process.terminate()
+                logger.info("Managed Moonlight cleanup acknowledged.")
+            else:
+                assert self.__reaper is not None
+                try:
+                    logger.info("Trying to gracefully terminate Moonlight...")
+                    self.__reaper.send_terminate()
+                    try:
+                        await asyncio.wait_for(process.wait(), timeout=5.0)
+                        logger.info("Moonlight terminated gracefully.")
+                    except asyncio.TimeoutError:
+                        logger.info("Moonlight did not terminate in time - killing it!")
+                        self.__reaper.send_kill()
+                        await process.wait()
+                except ProcessLookupError:
+                    pass
         finally:
             self.process = None
             self.__reaper = None
@@ -197,6 +206,8 @@ class MoonlightProxy(contextlib.AbstractAsyncContextManager):
 
         if not self.process:
             return
+
+        process = self.process
 
         async def log_stream(stream: Optional[asyncio.StreamReader]):
             if not stream:
@@ -210,14 +221,38 @@ class MoonlightProxy(contextlib.AbstractAsyncContextManager):
                     file.write(data.decode())
             logger.info("Finished saving Moonlight output.")
 
-        process_task = asyncio.create_task(self.process.wait())
-        log_task = asyncio.create_task(log_stream(self.process.stdout))
-        await asyncio.wait([process_task, log_task], return_when=asyncio.ALL_COMPLETED)
+        process_task = asyncio.create_task(process.wait())
+        log_task = asyncio.create_task(log_stream(process.stdout))
+        tasks = [process_task, log_task]
+        log_error = None
+        cleanup_error = None
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            if log_task.done() and not log_task.cancelled():
+                log_error = log_task.exception()
+                if (log_error is not None and isinstance(process, ManagedProcess)
+                        and not process_task.done()):
+                    try:
+                        await process.terminate()
+                    except Exception as error:
+                        cleanup_error = error
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+        except asyncio.CancelledError:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
-    @classmethod
-    async def terminate_all_instances(cls):
-        await cls.__kill_flatpak_app()
-        await cls.__kill_any_moonlight_app()
+        process_result, log_result = results
+        if isinstance(process_result, BaseException):
+            if log_error is not None:
+                raise process_result from log_error
+            raise process_result
+        if cleanup_error is not None:
+            raise cleanup_error from log_error
+        if isinstance(log_result, BaseException):
+            raise log_result
 
     async def is_moonlight_installed(self):
         # Lazy import to improve CLI performance
@@ -264,23 +299,3 @@ class MoonlightProxy(contextlib.AbstractAsyncContextManager):
 
         return exec, args
     
-    @classmethod
-    async def __kill_flatpak_app(cls):
-        # Lazy import to improve CLI performance
-        from . import utils
-
-        flatpak_exec = cls.__get_flatpak_exec()
-        if flatpak_exec is None:
-            return
-
-        kill_proc = await utils.create_subprocess_exec(flatpak_exec, "kill", MoonlightProxy.flatpak_moonlight)
-        output, _ = await kill_proc.communicate()
-        if output:
-            newline = "\n"
-            logger.info(f"flatpak kill output: {newline}{output.decode().strip(newline)}")
-
-    @staticmethod
-    async def __kill_any_moonlight_app():
-        # Lazy import to improve CLI performance
-        from .utils import ProcessReaper
-        ProcessReaper("moonlight").send_terminate()
